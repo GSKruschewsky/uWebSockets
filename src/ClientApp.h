@@ -61,6 +61,8 @@ private:
      * socket opens, never on the app. */
     unsigned int lastAttempt = 0;
     char *source_host;
+    /* uSockets connect options: the address family (LIBUS_CONNECT_IPV4_ONLY / LIBUS_CONNECT_IPV6_ONLY) */
+    int connectOptions = 0;
     /* Seconds a connect attempt (name lookup + TCP connect) may take before it fails with
      * connectError(ETIMEDOUT); 0 leaves it to the kernel's own connect timeout */
     unsigned short connectTimeout = 10;
@@ -101,6 +103,7 @@ public:
         httpContext(other.httpContext),
         lastAttempt(other.lastAttempt),
         source_host(other.source_host),
+        connectOptions(other.connectOptions),
         connectTimeout(other.connectTimeout) {
         other.httpContext = nullptr;
     }
@@ -160,6 +163,13 @@ public:
         bool rxTimestamps = false;
         std::unordered_map<std::string, std::string> customHeaders = {};
         char *localAddress = nullptr;
+        /* Address family of this client's connections: 0 reaches a host name over the first address it
+         * resolves to, or over localAddress's family when one is set; 4 connects over IPv4 only, 6 over IPv6
+         * only. A host name without an address of that family fails its lookup, and a numeric host or a
+         * localAddress of the other family fails with EAFNOSUPPORT, both through connectError. On a machine
+         * with an IPv4 and an IPv6 address, two clients (4 and 6) spread connections over both, for servers
+         * that limit connections per address. Any other value throws. */
+        unsigned char ipFamily = 0;
         /* Maximum socket lifetime in minutes before forced closure (defaults to disabled) */
         unsigned short maxLifetime = 0;
         /* Seconds from connect() until the TCP connection must be established (the name lookup
@@ -293,6 +303,10 @@ public:
         }
         httpContext->getSocketContextData()->clientCustomHeaders = std::move(behavior.customHeaders);
         this->source_host = behavior.localAddress;
+        if (behavior.ipFamily != 0 && behavior.ipFamily != 4 && behavior.ipFamily != 6) {
+            throw std::runtime_error("WebSocket client ipFamily must be 0 (any), 4 (IPv4 only) or 6 (IPv6 only).");
+        }
+        this->connectOptions = behavior.ipFamily == 4 ? LIBUS_CONNECT_IPV4_ONLY : (behavior.ipFamily == 6 ? LIBUS_CONNECT_IPV6_ONLY : 0);
         this->connectTimeout = behavior.connectTimeout;
 
         /* Calculate idleTimeoutCompnents */
@@ -516,7 +530,7 @@ public:
         /* Connect the socket. uSockets returns null only when the attempt could not be started
          * (a numeric host whose socket/bind/connect failed at once, or no resolver thread) and
          * keeps the error that stopped it on the context. */
-        us_socket_t *connectSocket = httpContext->connect(host.c_str(), port, 0, this->source_host);
+        us_socket_t *connectSocket = httpContext->connect(host.c_str(), port, this->connectOptions, this->source_host);
 
         if (!connectSocket) {
             int connectError = us_socket_context_last_connect_error(SSL, (struct us_socket_context_t *) httpContext);
