@@ -60,7 +60,8 @@ private:
      * sends - Host header, path, SNI - is stored per socket in the HTTP context data until the
      * socket opens, never on the app. */
     unsigned int lastAttempt = 0;
-    char *source_host;
+    /* The local address connects bind to (empty: any). A copy: behavior.localAddress need only live through ws() */
+    std::string sourceHost;
     /* uSockets connect options: the address family (LIBUS_CONNECT_IPV4_ONLY / LIBUS_CONNECT_IPV6_ONLY) */
     int connectOptions = 0;
     /* Seconds a connect attempt (name lookup + TCP connect) may take before it fails with
@@ -102,7 +103,7 @@ public:
     TemplatedClientApp(TemplatedClientApp &&other) noexcept :
         httpContext(other.httpContext),
         lastAttempt(other.lastAttempt),
-        source_host(other.source_host),
+        sourceHost(std::move(other.sourceHost)),
         connectOptions(other.connectOptions),
         connectTimeout(other.connectTimeout) {
         other.httpContext = nullptr;
@@ -302,7 +303,7 @@ public:
             us_socket_context_set_rx_timestamps(SSL, (struct us_socket_context_t *) httpContext, 1);
         }
         httpContext->getSocketContextData()->clientCustomHeaders = std::move(behavior.customHeaders);
-        this->source_host = behavior.localAddress;
+        this->sourceHost = behavior.localAddress ? behavior.localAddress : "";
         if (behavior.ipFamily != 0 && behavior.ipFamily != 4 && behavior.ipFamily != 6) {
             throw std::runtime_error("WebSocket client ipFamily must be 0 (any), 4 (IPv4 only) or 6 (IPv6 only).");
         }
@@ -530,7 +531,7 @@ public:
         /* Connect the socket. uSockets returns null only when the attempt could not be started
          * (a numeric host whose socket/bind/connect failed at once, or no resolver thread) and
          * keeps the error that stopped it on the context. */
-        us_socket_t *connectSocket = httpContext->connect(host.c_str(), port, this->connectOptions, this->source_host);
+        us_socket_t *connectSocket = httpContext->connect(host.c_str(), port, this->connectOptions, sourceHost.empty() ? nullptr : sourceHost.c_str());
 
         if (!connectSocket) {
             int connectError = us_socket_context_last_connect_error(SSL, (struct us_socket_context_t *) httpContext);
